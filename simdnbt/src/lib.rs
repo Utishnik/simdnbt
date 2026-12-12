@@ -1,5 +1,4 @@
 #![doc = include_str!("../README.md")]
-#![feature(allocator_api)]
 
 #[cfg(not(target_pointer_width = "64"))]
 compile_error!("simdnbt only supports 64-bit platforms");
@@ -44,7 +43,8 @@ mod tests {
             .unwrap()
             .unwrap()
             .as_compound();
-        // (there's another test in owned to make sure that PartialEq actually works)
+        // (there's another test in owned to make sure that PartialEq actually
+        // works)
         assert_eq!(nbt_borrow, nbt_owned);
     }
 
