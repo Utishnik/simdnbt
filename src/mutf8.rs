@@ -270,7 +270,8 @@ mod tests {
     fn null_bytes() {
         let str = "\0";
         let mutf8_data = vec![0xC0, 0x80];
-        // 'str' is a null character which becomes a two-byte MUTF-8 representation.
+        // 'str' is a null character which becomes a two-byte MUTF-8
+        // representation.
         assert_eq!(
             Mutf8Str::from_slice(&mutf8_data).to_str(),
             Cow::Borrowed(str)

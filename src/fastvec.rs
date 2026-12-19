@@ -178,7 +178,8 @@ impl<T, A: Allocator> FastVec<T, A> {
 
     pub unsafe fn from_raw_parts_in(ptr: *mut T, len: usize, capacity: usize, alloc: A) -> Self {
         if capacity == 0 {
-            // capacity 0 means the vec is probably a null pointer, create it ourselves
+            // capacity 0 means the vec is probably a null pointer, create it
+            // ourselves
             return Self::with_capacity_in(0, alloc);
         }
 
