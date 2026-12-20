@@ -1,6 +1,6 @@
 use std::mem;
 
-use wide::{u8x16, u16x8, u32x4, u64x2};
+use fearless_simd::{Level, Simd, dispatch, prelude::*, u8x16, u16x8, u32x4, u64x2};
 
 // TODO: relying on auto-vectorization for swapping bits is significantly faster
 // than this code, we should figure out a way to make that work dynamically and
@@ -21,22 +21,62 @@ mod private {
 pub trait SwappableNumber: private::Sealed {}
 impl<T: private::Sealed> SwappableNumber for T {}
 
+#[inline]
+fn simd_level() -> Level {
+    static LEVEL: std::sync::OnceLock<Level> = std::sync::OnceLock::new();
+    *LEVEL.get_or_init(Level::new)
+}
+
+#[inline(always)]
+fn swap_endianness_16bit_simd<S: Simd>(simd: S, bytes: &mut [u8]) {
+    let mut chunks = bytes.chunks_exact_mut(S::u16s::LEN * 2);
+    for chunk in &mut chunks {
+        let values = S::u16s::from_bytes(S::u8s::from_slice(simd, chunk));
+        values.swap_bytes().to_bytes().store_slice(chunk);
+    }
+
+    let remainder = chunks.into_remainder();
+    let mut blocks = remainder.chunks_exact_mut(16);
+    for block in &mut blocks {
+        let values = u16x8::<S>::from_bytes(u8x16::<S>::from_slice(simd, block));
+        values.swap_bytes().to_bytes().store_slice(block);
+    }
+    for value in blocks.into_remainder().chunks_exact_mut(2) {
+        value.reverse();
+    }
+}
+
 /// Swap the bytes of every 16-bit value in the given slice.
 ///
 /// The values are swapped a whole vector at a time, with the leftover values at
 /// the end of the slice being swapped one at a time.
 #[inline]
 fn swap_endianness_16bit(bytes: &mut [u8]) {
-    let (chunks, remainder) = bytes.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let values: u16x8 = bytemuck::cast(u8x16::new(*chunk));
-        // swap the two bytes of every value
-        let swapped: u16x8 = (values << 8u32) | (values >> 8u32);
-        let swapped: u8x16 = bytemuck::cast(swapped);
-        chunk.copy_from_slice(&swapped.to_array());
+    if bytes.len() < 16 {
+        for value in bytes.chunks_exact_mut(2) {
+            value.reverse();
+        }
+        return;
     }
 
-    for value in remainder.as_chunks_mut::<2>().0 {
+    dispatch!(simd_level(), simd => swap_endianness_16bit_simd(simd, bytes));
+}
+
+#[inline(always)]
+fn swap_endianness_32bit_simd<S: Simd>(simd: S, bytes: &mut [u8]) {
+    let mut chunks = bytes.chunks_exact_mut(S::u32s::LEN * 4);
+    for chunk in &mut chunks {
+        let values = S::u32s::from_bytes(S::u8s::from_slice(simd, chunk));
+        values.swap_bytes().to_bytes().store_slice(chunk);
+    }
+
+    let remainder = chunks.into_remainder();
+    let mut blocks = remainder.chunks_exact_mut(16);
+    for block in &mut blocks {
+        let values = u32x4::<S>::from_bytes(u8x16::<S>::from_slice(simd, block));
+        values.swap_bytes().to_bytes().store_slice(block);
+    }
+    for value in blocks.into_remainder().chunks_exact_mut(4) {
         value.reverse();
     }
 }
@@ -44,19 +84,31 @@ fn swap_endianness_16bit(bytes: &mut [u8]) {
 /// Swap the bytes of every 32-bit value in the given slice.
 #[inline]
 fn swap_endianness_32bit(bytes: &mut [u8]) {
-    let (chunks, remainder) = bytes.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let values: u32x4 = bytemuck::cast(u8x16::new(*chunk));
-        // reverse the four bytes of every value
-        let swapped: u32x4 = ((values << 24u32) & 0xff00_0000)
-            | ((values << 8u32) & 0x00ff_0000)
-            | ((values >> 8u32) & 0x0000_ff00)
-            | ((values >> 24u32) & 0x0000_00ff);
-        let swapped: u8x16 = bytemuck::cast(swapped);
-        chunk.copy_from_slice(&swapped.to_array());
+    if bytes.len() < 16 {
+        for value in bytes.chunks_exact_mut(4) {
+            value.reverse();
+        }
+        return;
     }
 
-    for value in remainder.as_chunks_mut::<4>().0 {
+    dispatch!(simd_level(), simd => swap_endianness_32bit_simd(simd, bytes));
+}
+
+#[inline(always)]
+fn swap_endianness_64bit_simd<S: Simd>(simd: S, bytes: &mut [u8]) {
+    let mut chunks = bytes.chunks_exact_mut(S::u64s::LEN * 8);
+    for chunk in &mut chunks {
+        let values = S::u64s::from_bytes(S::u8s::from_slice(simd, chunk));
+        values.swap_bytes().to_bytes().store_slice(chunk);
+    }
+
+    let remainder = chunks.into_remainder();
+    let mut blocks = remainder.chunks_exact_mut(16);
+    for block in &mut blocks {
+        let values = u64x2::<S>::from_bytes(u8x16::<S>::from_slice(simd, block));
+        values.swap_bytes().to_bytes().store_slice(block);
+    }
+    for value in blocks.into_remainder().chunks_exact_mut(8) {
         value.reverse();
     }
 }
@@ -64,25 +116,14 @@ fn swap_endianness_32bit(bytes: &mut [u8]) {
 /// Swap the bytes of every 64-bit value in the given slice.
 #[inline]
 fn swap_endianness_64bit(bytes: &mut [u8]) {
-    let (chunks, remainder) = bytes.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let values: u64x2 = bytemuck::cast(u8x16::new(*chunk));
-        // reverse the eight bytes of every value
-        let swapped: u64x2 = ((values << 56u32) & 0xff00_0000_0000_0000)
-            | ((values << 40u32) & 0x00ff_0000_0000_0000)
-            | ((values << 24u32) & 0x0000_ff00_0000_0000)
-            | ((values << 8u32) & 0x0000_00ff_0000_0000)
-            | ((values >> 8u32) & 0x0000_0000_ff00_0000)
-            | ((values >> 24u32) & 0x0000_0000_00ff_0000)
-            | ((values >> 40u32) & 0x0000_0000_0000_ff00)
-            | ((values >> 56u32) & 0x0000_0000_0000_00ff);
-        let swapped: u8x16 = bytemuck::cast(swapped);
-        chunk.copy_from_slice(&swapped.to_array());
+    if bytes.len() < 16 {
+        for value in bytes.chunks_exact_mut(8) {
+            value.reverse();
+        }
+        return;
     }
 
-    for value in remainder.as_chunks_mut::<8>().0 {
-        value.reverse();
-    }
+    dispatch!(simd_level(), simd => swap_endianness_64bit_simd(simd, bytes));
 }
 
 /// Swap the endianness of the given array (unless we're on a big-endian system)

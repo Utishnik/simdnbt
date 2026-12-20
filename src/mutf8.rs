@@ -6,8 +6,8 @@ use std::{
     ops::Deref,
 };
 
+use fearless_simd::{Level, Simd, dispatch, prelude::*, u8x16};
 use simd_cesu8::mutf8;
-use wide::{u8x16, u8x32, u8x64};
 
 /// A MUTF-8 string slice. This is how strings are represented internally in
 /// NBT.
@@ -22,39 +22,48 @@ pub struct Mutf8String {
 }
 
 #[inline]
-fn is_plain_ascii(slice: &[u8]) -> bool {
-    let mut is_plain_ascii = true;
+fn simd_level() -> Level {
+    static LEVEL: std::sync::OnceLock<Level> = std::sync::OnceLock::new();
+    *LEVEL.get_or_init(Level::new)
+}
 
-    let mask = u8x64::splat(0b10000000);
-    let (chunks, remainder) = slice.as_chunks::<64>();
-    for chunk in chunks {
-        if (u8x64::new(*chunk) & mask).any() {
-            is_plain_ascii = false;
+#[inline(always)]
+fn is_plain_ascii_simd<S: Simd>(simd: S, slice: &[u8]) -> bool {
+    let zero = S::u8s::splat(simd, 0);
+    let high = S::u8s::splat(simd, 0b10000000);
+
+    let mut acc = zero;
+    let mut chunks = slice.chunks_exact(S::u8s::LEN);
+    for chunk in &mut chunks {
+        acc |= S::u8s::from_slice(simd, chunk);
+    }
+
+    let (blocks, tail) = chunks.remainder().as_chunks::<16>();
+    for block in blocks {
+        let bytes = u8x16::<S>::from_slice(simd, block);
+        if (bytes & u8x16::<S>::splat(simd, 0b10000000))
+            .simd_ne(u8x16::<S>::splat(simd, 0))
+            .any_true()
+        {
+            return false;
         }
     }
 
-    let mask = u8x32::splat(0b10000000);
-    let (chunks, remainder) = remainder.as_chunks::<32>();
-    for chunk in chunks {
-        if (u8x32::new(*chunk) & mask).any() {
-            is_plain_ascii = false;
-        }
-    }
-
-    let mask = u8x16::splat(0b10000000);
-    let (chunks, remainder) = remainder.as_chunks::<16>();
-    for chunk in chunks {
-        if (u8x16::new(*chunk) & mask).any() {
-            is_plain_ascii = false;
-        }
+    if (acc & high).simd_ne(zero).any_true() {
+        return false;
     }
 
     // the last few bytes are checked one at a time
-    if remainder.iter().fold(0u8, |acc, &byte| acc | byte) & 0b10000000 != 0 {
-        is_plain_ascii = false;
+    tail.iter().all(|&byte| byte & 0b10000000 == 0)
+}
+
+#[inline]
+fn is_plain_ascii(slice: &[u8]) -> bool {
+    if slice.len() < 16 {
+        return slice.iter().all(|&byte| byte & 0b10000000 == 0);
     }
 
-    is_plain_ascii
+    dispatch!(simd_level(), simd => is_plain_ascii_simd(simd, slice))
 }
 
 impl Mutf8Str {
