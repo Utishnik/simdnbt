@@ -20,6 +20,7 @@ wide = "1.7.1"
 
 [dev-dependencies]
 criterion = { version = "0.7.0", features = ["html_reports"] }
+pprof = "0.15"
 mimalloc = "0.1.47"
 
 graphite_binary = "0.1.0"
@@ -62,3 +63,7 @@ name = "compare_hypixel"
 [[bench]]
 harness = false
 name = "mutf8"
+
+[[bench]]
+harness = false
+name = "pprof_profile"
