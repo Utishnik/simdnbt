@@ -16,6 +16,7 @@ thiserror = "2.0.21"
 
 [dev-dependencies]
 criterion = { version = "0.8.2", features = ["html_reports"] }
+pprof = "0.15"
 mimalloc = "0.1.52"
 
 graphite_binary = "0.1.0"
@@ -67,3 +68,7 @@ name = "compare_hypixel"
 [[bench]]
 harness = false
 name = "mutf8"
+
+[[bench]]
+harness = false
+name = "pprof_profile"
